@@ -1,0 +1,24 @@
+# 使用示例
+apiVersion: tendis.io/v1alpha1
+kind: TendisCluster
+metadata:
+  name: my-cache
+  namespace: default
+spec:
+  shardCount: 3
+  replicaCount: 2
+  image: your-registry/tendisplus:2.8.3
+  port: 6379
+  resources:
+    requests:
+      cpu: "1"
+      memory: "2Gi"
+    limits:
+      cpu: "2"
+      memory: "4Gi"
+  storage:
+    storageClassName: "local-path"
+    size: 10Gi
+  customConfig:
+    rocks.blockcachemb: "1024"
+    executorThreadNum: "8"

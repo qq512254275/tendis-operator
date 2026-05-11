@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tendis-operator
+  namespace: tendis-system
+  labels:
+    app: tendis-operator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tendis-operator
+  template:
+    metadata:
+      labels:
+        app: tendis-operator
+    spec:
+      serviceAccountName: tendis-operator
+      containers:
+      - name: manager
+        image: tendis-operator:latest
+        args:
+        - "--leader-elect"
+        ports:
+        - containerPort: 8080
+          name: metrics
+        - containerPort: 8081
+          name: health
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: 8081
+          initialDelaySeconds: 15
+          periodSeconds: 20
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: 8081
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+          requests:
+            cpu: 100m
+            memory: 128Mi

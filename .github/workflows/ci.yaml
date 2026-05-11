@@ -52,6 +52,68 @@ jobs:
     - name: Run integration tests
       run: go test -v -timeout 300s ./test/integration/...
 
+  e2e-test:
+    name: E2E Tests (kind + Tendis)
+    runs-on: ubuntu-latest
+    needs: [unit-test, integration-test]
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with:
+        go-version: '1.24'
+
+    - name: Create kind cluster
+      uses: helm/kind-action@v1
+      with:
+        cluster_name: tendis-e2e
+
+    - name: Build operator image
+      run: |
+        docker build -t tendis-operator:e2e .
+        kind load docker-image tendis-operator:e2e --name tendis-e2e
+
+    - name: Build Tendis image
+      run: |
+        # Download release tarball if not present
+        if [ ! -f docker/tendisplus-2.8.3-rocksdb-v8.5.3.tgz ]; then
+          echo "Tendis release tarball not found in docker/, attempting download..."
+          curl -fsSL -o docker/tendisplus-2.8.3-rocksdb-v8.5.3.tgz \
+            "https://github.com/Tencent/Tendis/releases/download/2.8.3-rocksdb-v8.5.3/tendisplus-2.8.3-rocksdb-v8.5.3.tgz" || \
+          echo "WARNING: Download failed. E2E tests will be skipped if image is not available."
+        fi
+        if [ -f docker/tendisplus-2.8.3-rocksdb-v8.5.3.tgz ]; then
+          docker build -t tendisplus:2.8.3 -f docker/Dockerfile.tendisplus docker/
+          kind load docker-image tendisplus:2.8.3 --name tendis-e2e
+        fi
+
+    - name: Install CRDs
+      run: kubectl apply -f deploy/crds/
+
+    - name: Deploy operator
+      run: |
+        kubectl apply -f deploy/rbac/rbac.yaml
+        # Patch operator deployment to use local image
+        sed 's|tendis-operator:latest|tendis-operator:e2e|g' deploy/operator.yaml | kubectl apply -f -
+        kubectl -n tendis-system rollout status deployment/tendis-operator --timeout=120s
+
+    - name: Run E2E tests
+      env:
+        TENDIS_IMAGE: tendisplus:2.8.3
+        KUBECONFIG: ${{ env.HOME }}/.kube/config
+      run: go test -v -timeout 600s ./test/e2e/...
+
+    - name: Collect logs on failure
+      if: failure()
+      run: |
+        echo "=== Operator logs ==="
+        kubectl -n tendis-system logs deployment/tendis-operator --tail=200 || true
+        echo "=== E2E namespace events ==="
+        kubectl get events --all-namespaces --sort-by='.lastTimestamp' | tail -50 || true
+        echo "=== Pods ==="
+        kubectl get pods --all-namespaces || true
+        echo "=== TendisCluster ==="
+        kubectl get tendisclusters --all-namespaces -o yaml || true
+
   build:
     name: Build
     runs-on: ubuntu-latest

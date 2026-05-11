@@ -1,0 +1,250 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.19.0
+  name: tendisclusters.tendis.io
+spec:
+  group: tendis.io
+  names:
+    categories:
+    - tendis
+    kind: TendisCluster
+    listKind: TendisClusterList
+    plural: tendisclusters
+    shortNames:
+    - tc
+    singular: tendiscluster
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - description: Number of shards
+      jsonPath: .spec.shardCount
+      name: Shards
+      type: integer
+    - description: Replicas per shard
+      jsonPath: .spec.replicaCount
+      name: Replicas
+      type: integer
+    - description: Ready nodes
+      jsonPath: .status.readyNodes
+      name: Ready
+      type: integer
+    - description: Cluster phase
+      jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: TendisCluster 代表一个 Tendis 缓存集群
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              customConfig:
+                additionalProperties:
+                  type: string
+                description: Tendis 额外配置参数（会写入 tendisplus.conf）
+                type: object
+              image:
+                description: Tendis 容器镜像
+                minLength: 1
+                type: string
+              imagePullSecret:
+                description: 镜像拉取 Secret
+                type: string
+              passwordSecret:
+                description: 密码（引用 Secret）
+                properties:
+                  key:
+                    default: password
+                    description: Secret 中密码字段的 key
+                    type: string
+                  name:
+                    description: Secret 名称
+                    type: string
+                required:
+                - name
+                type: object
+              port:
+                default: 6379
+                description: Tendis 监听端口
+                format: int32
+                maximum: 65535
+                minimum: 1
+                type: integer
+              replicaCount:
+                default: 2
+                description: 每个分片的副本数（含主节点），最小为 1 表示无从节点
+                format: int32
+                maximum: 5
+                minimum: 1
+                type: integer
+              resources:
+                description: 容器资源配置
+                properties:
+                  claims:
+                    description: |-
+                      Claims lists the names of resources, defined in spec.resourceClaims,
+                      that are used by this container.
+
+                      This field depends on the
+                      DynamicResourceAllocation feature gate.
+
+                      This field is immutable. It can only be set for containers.
+                    items:
+                      description: ResourceClaim references one entry in PodSpec.ResourceClaims.
+                      properties:
+                        name:
+                          description: |-
+                            Name must match the name of one entry in pod.spec.resourceClaims of
+                            the Pod where this field is used. It makes that resource available
+                            inside a container.
+                          type: string
+                        request:
+                          description: |-
+                            Request is the name chosen for a request in the referenced claim.
+                            If empty, everything from the claim is made available, otherwise
+                            only the result of this request.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  limits:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: |-
+                      Limits describes the maximum amount of compute resources allowed.
+                      More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                    type: object
+                  requests:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: |-
+                      Requests describes the minimum amount of compute resources required.
+                      If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                      otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                      More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                    type: object
+                type: object
+              shardCount:
+                default: 3
+                description: 分片数量（每个分片是一个 Tendis Cluster 主节点）
+                format: int32
+                maximum: 1000
+                minimum: 3
+                type: integer
+              storage:
+                description: 持久化存储配置
+                properties:
+                  size:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: 存储大小
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  storageClassName:
+                    description: StorageClass 名称
+                    type: string
+                required:
+                - size
+                type: object
+            required:
+            - image
+            - replicaCount
+            - shardCount
+            type: object
+          status:
+            description: TendisClusterStatus 集群状态
+            properties:
+              clusterInitializedTime:
+                description: 集群初始化完成时间
+                format: date-time
+                type: string
+              clusterOK:
+                description: 集群是否就绪
+                type: boolean
+              message:
+                description: 状态详细信息
+                type: string
+              nodes:
+                description: 总节点数
+                format: int32
+                type: integer
+              observedGeneration:
+                description: 上次同步的 Generation
+                format: int64
+                type: integer
+              phase:
+                description: 集群阶段
+                type: string
+              readyNodes:
+                description: 就绪节点数
+                format: int32
+                type: integer
+              shards:
+                description: 各分片状态
+                items:
+                  description: ShardStatus 分片状态
+                  properties:
+                    index:
+                      description: 分片索引
+                      format: int32
+                      type: integer
+                    master:
+                      description: 主节点 Pod 名
+                      type: string
+                    replicas:
+                      description: 从节点 Pod 名列表
+                      items:
+                        type: string
+                      type: array
+                    slots:
+                      description: 该分片负责的 slot 范围
+                      type: string
+                  required:
+                  - index
+                  type: object
+                type: array
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

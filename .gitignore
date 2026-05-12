@@ -1,0 +1,26 @@
+# Binaries
+manager
+*.exe
+*.test
+*.out
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# Go
+vendor/
+bin/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test
+testbin/
+cover.out
+coverage.out
+
+# Docker context artifacts
+docker/tendisplus-*.tgz

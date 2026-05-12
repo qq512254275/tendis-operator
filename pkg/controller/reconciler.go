@@ -259,18 +259,10 @@ func (r *TendisClusterReconciler) reconcileCluster(ctx context.Context, cluster 
 		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 	}
 
-	// 标记初始化完成
+	// 标记初始化完成（内存状态，由 reconcileStatus 统一持久化）
 	now := metav1.Now()
-	var current v1alpha1.TendisCluster
-	if err := r.Get(ctx, types.NamespacedName{Namespace: cluster.Namespace, Name: cluster.Name}, &current); err != nil {
-		return ctrl.Result{}, err
-	}
-	current.Status.ClusterInitializedTime = &now
-	current.Status.ClusterOK = true
-	current.Status.Phase = v1alpha1.ClusterPhaseRunning
-	if err := r.Status().Update(ctx, &current); err != nil {
-		return ctrl.Result{}, err
-	}
+	cluster.Status.ClusterInitializedTime = &now
+	cluster.Status.ClusterOK = true
 
 	r.Recorder.Event(cluster, corev1.EventTypeNormal, "ClusterInitialized",
 		fmt.Sprintf("Tendis Cluster initialized with %d shards", cluster.Spec.ShardCount))
@@ -515,17 +507,19 @@ func (r *TendisClusterReconciler) reconcileStatus(ctx context.Context, cluster *
 		return nil
 	}
 
-	var current v1alpha1.TendisCluster
-	if err := r.Get(ctx, types.NamespacedName{Namespace: cluster.Namespace, Name: cluster.Name}, &current); err != nil {
+	var latest v1alpha1.TendisCluster
+	if err := r.Get(ctx, types.NamespacedName{Namespace: cluster.Namespace, Name: cluster.Name}, &latest); err != nil {
 		return err
 	}
-	current.Status.Phase = phase
-	current.Status.Nodes = totalNodes
-	current.Status.ReadyNodes = readyNodes
-	current.Status.Shards = shards
-	current.Status.ObservedGeneration = current.Generation
+	latest.Status.Phase = phase
+	latest.Status.Nodes = totalNodes
+	latest.Status.ReadyNodes = readyNodes
+	latest.Status.Shards = shards
+	latest.Status.ObservedGeneration = latest.Generation
+	latest.Status.ClusterOK = cluster.Status.ClusterOK
+	latest.Status.ClusterInitializedTime = cluster.Status.ClusterInitializedTime
 
-	return r.Status().Update(ctx, &current)
+	return r.Status().Update(ctx, &latest)
 }
 
 func (r *TendisClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {

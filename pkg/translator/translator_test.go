@@ -281,19 +281,93 @@ func TestBuildHeadlessService(t *testing.T) {
 }
 
 func TestBuildClientService(t *testing.T) {
-	cluster := newTestCluster()
-	svc := BuildClientService(cluster)
+	t.Run("default port", func(t *testing.T) {
+		cluster := newTestCluster()
+		svc := BuildClientService(cluster)
 
-	if svc.Name != "test-cache" {
-		t.Errorf("name = %q, want %q", svc.Name, "test-cache")
+		if svc.Name != "test-cache" {
+			t.Errorf("name = %q, want %q", svc.Name, "test-cache")
+		}
+		if svc.Spec.ClusterIP == corev1.ClusterIPNone {
+			t.Error("client service should NOT be headless")
+		}
+		if len(svc.Spec.Ports) != 1 {
+			t.Fatalf("ports count = %d, want 1", len(svc.Spec.Ports))
+		}
+		if svc.Spec.Ports[0].Port != 6379 {
+			t.Errorf("port = %d, want 6379", svc.Spec.Ports[0].Port)
+		}
+	})
+
+	t.Run("custom port", func(t *testing.T) {
+		cluster := newTestCluster()
+		cluster.Spec.Port = 51002
+		svc := BuildClientService(cluster)
+
+		if svc.Spec.Ports[0].Port != 51002 {
+			t.Errorf("port = %d, want 51002", svc.Spec.Ports[0].Port)
+		}
+	})
+}
+
+func TestBuildHeadlessServiceCustomPort(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.Port = 8000
+	svc := BuildHeadlessService(cluster)
+
+	if svc.Spec.Ports[0].Port != 8000 {
+		t.Errorf("tendis port = %d, want 8000", svc.Spec.Ports[0].Port)
 	}
-	if svc.Spec.ClusterIP == corev1.ClusterIPNone {
-		t.Error("client service should NOT be headless")
+	if svc.Spec.Ports[1].Port != 18000 {
+		t.Errorf("bus port = %d, want 18000", svc.Spec.Ports[1].Port)
 	}
-	if len(svc.Spec.Ports) != 1 {
-		t.Fatalf("ports count = %d, want 1", len(svc.Spec.Ports))
+}
+
+func TestBuildShardStatefulSetDefaultPort(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.Port = 0 // should default to 6379
+	sts := BuildShardStatefulSet(cluster, 0)
+
+	c := sts.Spec.Template.Spec.Containers[0]
+	if c.Ports[0].ContainerPort != 6379 {
+		t.Errorf("port = %d, want 6379", c.Ports[0].ContainerPort)
 	}
-	if svc.Spec.Ports[0].Port != 6379 {
-		t.Errorf("port = %d, want 6379", svc.Spec.Ports[0].Port)
+	if c.Ports[1].ContainerPort != 16379 {
+		t.Errorf("bus port = %d, want 16379", c.Ports[1].ContainerPort)
+	}
+}
+
+func TestBuildShardStatefulSetCustomPort(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.Port = 51002
+	sts := BuildShardStatefulSet(cluster, 0)
+
+	c := sts.Spec.Template.Spec.Containers[0]
+	if c.Ports[0].ContainerPort != 51002 {
+		t.Errorf("port = %d, want 51002", c.Ports[0].ContainerPort)
+	}
+	if c.Ports[1].ContainerPort != 61002 {
+		t.Errorf("bus port = %d, want 61002", c.Ports[1].ContainerPort)
+	}
+}
+
+func TestBuildShardStatefulSetPasswordDefaultKey(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.PasswordSecret = &v1alpha1.PasswordSecretRef{
+		Name: "my-secret",
+		Key:  "", // should default to "password"
+	}
+	sts := BuildShardStatefulSet(cluster, 0)
+
+	c := sts.Spec.Template.Spec.Containers[0]
+	found := false
+	for _, env := range c.Env {
+		if env.Name == "TENDIS_PASSWORD" && env.ValueFrom != nil &&
+			env.ValueFrom.SecretKeyRef.Key == "password" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("TENDIS_PASSWORD with default key 'password' not found")
 	}
 }

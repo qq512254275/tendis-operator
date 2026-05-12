@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -73,8 +72,10 @@ func TestMain(m *testing.M) {
 		}
 	}()
 
-	// Wait for cache sync
-	time.Sleep(1 * time.Second)
+	// Wait for informer cache sync (deterministic, not time-based)
+	if !mgr.GetCache().WaitForCacheSync(ctx) {
+		panic("failed to sync informer caches")
+	}
 
 	code := m.Run()
 

@@ -15,7 +15,6 @@ import (
 const (
 	LabelClusterName = "tendis.io/cluster"
 	LabelShardIndex  = "tendis.io/shard"
-	LabelRole        = "tendis.io/role"
 
 	dataVolumeName = "tendis-data"
 	dataMountPath  = "/data"

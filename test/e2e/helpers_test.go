@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"k8s.io/apimachinery/pkg/util/wait"
 )
 
 // ClusterNodeInfo represents a parsed line from CLUSTER NODES
@@ -98,15 +99,13 @@ func clusterInfo(ctx context.Context, c *redis.Client) (map[string]string, error
 
 // waitForClusterState polls CLUSTER INFO on a client until cluster_state matches desired state
 func waitForClusterState(ctx context.Context, c *redis.Client, desired string, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		info, err := clusterInfo(ctx, c)
-		if err == nil && info["cluster_state"] == desired {
-			return nil
+	return wait.PollUntilContextTimeout(ctx, 500*time.Millisecond, timeout, true, func(ctx2 context.Context) (bool, error) {
+		info, err := clusterInfo(ctx2, c)
+		if err != nil {
+			return false, nil
 		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	return fmt.Errorf("cluster_state did not become %q within %v", desired, timeout)
+		return info["cluster_state"] == desired, nil
+	})
 }
 
 // waitForClusterOK waits for cluster_state=ok on all given clients
@@ -130,17 +129,10 @@ func newClient(addr, password string) *redis.Client {
 	})
 }
 
-// countSlotKeys counts keys in all 16384 slots on a node
+// countSlotKeys returns the total number of keys on a node via DBSIZE
+// (much faster than iterating 16384 COUNTKEYSINSLOT calls)
 func countSlotKeys(ctx context.Context, c *redis.Client) (int64, error) {
-	var total int64
-	for slot := 0; slot < 16384; slot++ {
-		n, err := c.ClusterCountKeysInSlot(ctx, slot).Result()
-		if err != nil {
-			return 0, fmt.Errorf("CLUSTER COUNTKEYSINSLOT %d: %w", slot, err)
-		}
-		total += n
-	}
-	return total, nil
+	return c.DBSize(ctx).Result()
 }
 
 // getNodeRole returns "master" or "slave" from INFO replication
@@ -159,28 +151,24 @@ func getNodeRole(ctx context.Context, c *redis.Client) (string, error) {
 
 // waitForRole polls until node's role matches desired
 func waitForRole(ctx context.Context, c *redis.Client, desired string, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		role, err := getNodeRole(ctx, c)
-		if err == nil && role == desired {
-			return nil
+	return wait.PollUntilContextTimeout(ctx, 500*time.Millisecond, timeout, true, func(ctx2 context.Context) (bool, error) {
+		role, err := getNodeRole(ctx2, c)
+		if err != nil {
+			return false, nil
 		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	return fmt.Errorf("role did not become %q within %v", desired, timeout)
+		return role == desired, nil
+	})
 }
 
 // waitForReplicaSync waits until replica's master_link_status = "up"
 func waitForReplicaSync(ctx context.Context, c *redis.Client, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		info, err := c.Info(ctx, "replication").Result()
-		if err == nil && strings.Contains(info, "master_link_status:up") {
-			return nil
+	return wait.PollUntilContextTimeout(ctx, 500*time.Millisecond, timeout, true, func(ctx2 context.Context) (bool, error) {
+		info, err := c.Info(ctx2, "replication").Result()
+		if err != nil {
+			return false, nil
 		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	return fmt.Errorf("replica did not sync within %v", timeout)
+		return strings.Contains(info, "master_link_status:up"), nil
+	})
 }
 
 // clusterSlotsCovered checks that all 16384 slots are assigned

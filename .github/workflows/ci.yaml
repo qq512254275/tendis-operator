@@ -29,7 +29,9 @@ jobs:
       with:
         go-version: '1.24'
     - name: Run unit tests
-      run: go test -v -race -coverprofile=coverage.out ./pkg/...
+      run: |
+        go vet ./...
+        go test -v -race -coverprofile=coverage.out ./pkg/...
     - name: Upload coverage
       uses: actions/upload-artifact@v4
       with:
@@ -47,8 +49,9 @@ jobs:
     - name: Install envtest binaries
       run: |
         go install sigs.k8s.io/controller-runtime/tools/setup-envtest@latest
-        setup-envtest use 1.31.0 --bin-dir /usr/local/kubebuilder/bin
-        echo "KUBEBUILDER_ASSETS=/usr/local/kubebuilder/bin" >> $GITHUB_ENV
+        export PATH="$(go env GOPATH)/bin:$PATH"
+        KUBEBUILDER_ASSETS=$(setup-envtest use 1.31.0 --bin-dir /usr/local/kubebuilder/bin -p path)
+        echo "KUBEBUILDER_ASSETS=$KUBEBUILDER_ASSETS" >> $GITHUB_ENV
     - name: Run integration tests
       run: go test -v -timeout 300s ./test/integration/...
 
@@ -74,17 +77,12 @@ jobs:
 
     - name: Build Tendis image
       run: |
-        # Download release tarball if not present
         if [ ! -f docker/tendisplus-2.8.3-rocksdb-v8.5.3.tgz ]; then
-          echo "Tendis release tarball not found in docker/, attempting download..."
           curl -fsSL -o docker/tendisplus-2.8.3-rocksdb-v8.5.3.tgz \
-            "https://github.com/Tencent/Tendis/releases/download/2.8.3-rocksdb-v8.5.3/tendisplus-2.8.3-rocksdb-v8.5.3.tgz" || \
-          echo "WARNING: Download failed. E2E tests will be skipped if image is not available."
+            "https://github.com/Tencent/Tendis/releases/download/2.8.3-rocksdb-v8.5.3/tendisplus-2.8.3-rocksdb-v8.5.3.tgz"
         fi
-        if [ -f docker/tendisplus-2.8.3-rocksdb-v8.5.3.tgz ]; then
-          docker build -t tendisplus:2.8.3 -f docker/Dockerfile.tendisplus docker/
-          kind load docker-image tendisplus:2.8.3 --name tendis-e2e
-        fi
+        docker build -t tendisplus:2.8.3 -f docker/Dockerfile.tendisplus docker/
+        kind load docker-image tendisplus:2.8.3 --name tendis-e2e
 
     - name: Install CRDs
       run: kubectl apply -f deploy/crds/
@@ -124,7 +122,9 @@ jobs:
       with:
         go-version: '1.24'
     - name: Build operator binary
-      run: CGO_ENABLED=0 GOOS=linux go build -o manager ./cmd/manager
+      run: |
+        go mod verify
+        CGO_ENABLED=0 GOOS=linux go build -o manager ./cmd/manager
     - name: Build Docker image
       run: docker build -t tendis-operator:ci .
 
@@ -137,7 +137,9 @@ jobs:
       with:
         go-version: '1.24'
     - name: Install controller-gen
-      run: go install sigs.k8s.io/controller-tools/cmd/controller-gen@v0.19.0
+      run: |
+        go install sigs.k8s.io/controller-tools/cmd/controller-gen@v0.19.0
+        echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
     - name: Generate CRDs
       run: controller-gen crd:crdVersions=v1 output:crd:dir=deploy/crds paths=./apis/v1alpha1
     - name: Check diff

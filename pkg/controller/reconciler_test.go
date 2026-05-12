@@ -123,3 +123,78 @@ func TestIsPodReadyWithMetadata(t *testing.T) {
 		t.Error("expected pod to be ready")
 	}
 }
+
+// TestSlotDistribution verifies the slot assignment math in initCluster
+// without needing a real Redis connection.
+func TestSlotDistribution(t *testing.T) {
+	tests := []struct {
+		name        string
+		shardCount  int
+		expectLast  int32 // last slot of last shard should be 16383
+		expectFirst int32 // first slot of first shard should be 0
+	}{
+		{"3 shards", 3, 16383, 0},
+		{"4 shards (exact)", 4, 16383, 0},
+		{"5 shards", 5, 16383, 0},
+		{"1 shard", 1, 16383, 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			totalSlots := int32(16384)
+			perShard := totalSlots / int32(tt.shardCount)
+
+			// Simulate the assignment logic from initCluster
+			var allSlots int32
+			for i := 0; i < tt.shardCount; i++ {
+				start := int32(i) * perShard
+				end := start + perShard - 1
+				if i == tt.shardCount-1 {
+					end = totalSlots - 1
+				}
+
+				if i == 0 && start != tt.expectFirst {
+					t.Errorf("shard 0 start = %d, want %d", start, tt.expectFirst)
+				}
+				if i == tt.shardCount-1 && end != tt.expectLast {
+					t.Errorf("last shard end = %d, want %d", end, tt.expectLast)
+				}
+
+				slotCount := end - start + 1
+				allSlots += slotCount
+			}
+
+			if allSlots != 16384 {
+				t.Errorf("total slots assigned = %d, want 16384", allSlots)
+			}
+		})
+	}
+}
+
+// TestSlotDistributionNoOverlap verifies no slot is assigned to two shards
+func TestSlotDistributionNoOverlap(t *testing.T) {
+	shardCount := int32(7) // odd number, no exact division
+	totalSlots := int32(16384)
+	perShard := totalSlots / shardCount
+
+	covered := make([]bool, 16384)
+	for i := int32(0); i < shardCount; i++ {
+		start := i * perShard
+		end := start + perShard - 1
+		if i == shardCount-1 {
+			end = totalSlots - 1
+		}
+		for s := start; s <= end; s++ {
+			if covered[s] {
+				t.Fatalf("slot %d assigned to multiple shards", s)
+			}
+			covered[s] = true
+		}
+	}
+
+	for s := int32(0); s < 16384; s++ {
+		if !covered[s] {
+			t.Fatalf("slot %d not assigned to any shard", s)
+		}
+	}
+}

@@ -26,6 +26,23 @@ test-e2e: ## Run E2E tests (requires running cluster + operator)
 .PHONY: test-all
 test-all: test test-integration ## Run unit + integration tests
 
+.PHONY: test-e2e-local
+test-e2e-local: ## Run full E2E locally (creates kind cluster, builds, deploys, tests)
+	kind create cluster --name tendis-e2e 2>/dev/null || true
+	docker build -t tendis-operator:e2e .
+	kind load docker-image tendis-operator:e2e --name tendis-e2e
+	kubectl apply -f deploy/crds/
+	kubectl apply -f deploy/rbac/rbac.yaml
+	sed 's|tendis-operator:latest|tendis-operator:e2e|g' deploy/operator.yaml | kubectl apply -f -
+	kubectl -n tendis-system rollout status deployment/tendis-operator --timeout=120s
+	TENDIS_IMAGE=tendisplus:2.8.3 go test -v -timeout 600s ./test/e2e/...
+
+.PHONY: coverage-report
+coverage-report: test ## Generate and display coverage report
+	go tool cover -func=coverage.out
+	go tool cover -html=coverage.out -o coverage.html
+	@echo "Coverage report: coverage.html"
+
 .PHONY: generate
 generate: ## Generate CRD YAML and deepcopy
 	go install sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_GEN_VERSION)

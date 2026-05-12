@@ -6,6 +6,7 @@ import (
 
 	v1alpha1 "tendis-operator/apis/v1alpha1"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -369,5 +370,198 @@ func TestBuildShardStatefulSetPasswordDefaultKey(t *testing.T) {
 	}
 	if !found {
 		t.Error("TENDIS_PASSWORD with default key 'password' not found")
+	}
+}
+
+func TestBuildShardStatefulSetProbes(t *testing.T) {
+	cluster := newTestCluster()
+	sts := BuildShardStatefulSet(cluster, 0)
+	c := sts.Spec.Template.Spec.Containers[0]
+
+	if c.ReadinessProbe == nil {
+		t.Fatal("ReadinessProbe is nil")
+	}
+	if c.ReadinessProbe.TCPSocket == nil {
+		t.Fatal("ReadinessProbe.TCPSocket is nil")
+	}
+	if c.ReadinessProbe.TCPSocket.Port.IntValue() != 6379 {
+		t.Errorf("readiness probe port = %d, want 6379", c.ReadinessProbe.TCPSocket.Port.IntValue())
+	}
+	if c.ReadinessProbe.InitialDelaySeconds != 5 {
+		t.Errorf("readiness InitialDelaySeconds = %d, want 5", c.ReadinessProbe.InitialDelaySeconds)
+	}
+
+	if c.LivenessProbe == nil {
+		t.Fatal("LivenessProbe is nil")
+	}
+	if c.LivenessProbe.TCPSocket == nil {
+		t.Fatal("LivenessProbe.TCPSocket is nil")
+	}
+	if c.LivenessProbe.TCPSocket.Port.IntValue() != 6379 {
+		t.Errorf("liveness probe port = %d, want 6379", c.LivenessProbe.TCPSocket.Port.IntValue())
+	}
+	if c.LivenessProbe.InitialDelaySeconds != 15 {
+		t.Errorf("liveness InitialDelaySeconds = %d, want 15", c.LivenessProbe.InitialDelaySeconds)
+	}
+}
+
+func TestBuildShardStatefulSetResources(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.Resources = corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("1"),
+			corev1.ResourceMemory: resource.MustParse("2Gi"),
+		},
+		Limits: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("2"),
+			corev1.ResourceMemory: resource.MustParse("4Gi"),
+		},
+	}
+	sts := BuildShardStatefulSet(cluster, 0)
+	c := sts.Spec.Template.Spec.Containers[0]
+
+	if c.Resources.Requests.Cpu().Cmp(resource.MustParse("1")) != 0 {
+		t.Errorf("cpu request = %s, want 1", c.Resources.Requests.Cpu())
+	}
+	if c.Resources.Limits.Memory().Cmp(resource.MustParse("4Gi")) != 0 {
+		t.Errorf("memory limit = %s, want 4Gi", c.Resources.Limits.Memory())
+	}
+}
+
+func TestBuildShardStatefulSetPodManagementPolicy(t *testing.T) {
+	cluster := newTestCluster()
+	sts := BuildShardStatefulSet(cluster, 0)
+
+	if sts.Spec.PodManagementPolicy != appsv1.ParallelPodManagement {
+		t.Errorf("PodManagementPolicy = %q, want %q", sts.Spec.PodManagementPolicy, appsv1.ParallelPodManagement)
+	}
+}
+
+func TestBuildShardStatefulSetRevisionHistoryLimit(t *testing.T) {
+	cluster := newTestCluster()
+	sts := BuildShardStatefulSet(cluster, 0)
+
+	if sts.Spec.RevisionHistoryLimit == nil || *sts.Spec.RevisionHistoryLimit != 1 {
+		t.Errorf("RevisionHistoryLimit = %v, want 1", sts.Spec.RevisionHistoryLimit)
+	}
+}
+
+func TestBuildShardStatefulSetVolumeMounts(t *testing.T) {
+	cluster := newTestCluster()
+	sts := BuildShardStatefulSet(cluster, 0)
+	c := sts.Spec.Template.Spec.Containers[0]
+
+	mountMap := make(map[string]string)
+	for _, m := range c.VolumeMounts {
+		mountMap[m.Name] = m.MountPath
+	}
+
+	if mountMap["tendis-data"] != "/data" {
+		t.Errorf("tendis-data mount = %q, want /data", mountMap["tendis-data"])
+	}
+	if mountMap["tendis-conf"] != "/conf" {
+		t.Errorf("tendis-conf mount = %q, want /conf", mountMap["tendis-conf"])
+	}
+}
+
+func TestBuildShardStatefulSetConfigMapVolume(t *testing.T) {
+	cluster := newTestCluster()
+	sts := BuildShardStatefulSet(cluster, 0)
+
+	found := false
+	for _, v := range sts.Spec.Template.Spec.Volumes {
+		if v.Name == "tendis-conf" && v.ConfigMap != nil {
+			if v.ConfigMap.Name == ConfigMapName(cluster) {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Error("tendis-conf volume not referencing the correct ConfigMap")
+	}
+}
+
+func TestBuildShardStatefulSetStorageNilClassName(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.Storage = &v1alpha1.TendisStorage{
+		StorageClassName: nil, // use default StorageClass
+		Size:             resource.MustParse("5Gi"),
+	}
+	sts := BuildShardStatefulSet(cluster, 0)
+
+	if len(sts.Spec.VolumeClaimTemplates) != 1 {
+		t.Fatalf("VCT count = %d, want 1", len(sts.Spec.VolumeClaimTemplates))
+	}
+	vct := sts.Spec.VolumeClaimTemplates[0]
+	if vct.Spec.StorageClassName != nil {
+		t.Errorf("StorageClassName = %v, want nil (default)", vct.Spec.StorageClassName)
+	}
+}
+
+func TestBuildShardStatefulSetSelector(t *testing.T) {
+	cluster := newTestCluster()
+	sts := BuildShardStatefulSet(cluster, 2)
+
+	sel := sts.Spec.Selector
+	if sel == nil {
+		t.Fatal("selector is nil")
+	}
+	if sel.MatchLabels[LabelClusterName] != "test-cache" {
+		t.Errorf("selector cluster label = %q, want %q", sel.MatchLabels[LabelClusterName], "test-cache")
+	}
+	if sel.MatchLabels[LabelShardIndex] != "2" {
+		t.Errorf("selector shard label = %q, want %q", sel.MatchLabels[LabelShardIndex], "2")
+	}
+}
+
+func TestBuildHeadlessServiceSelector(t *testing.T) {
+	cluster := newTestCluster()
+	svc := BuildHeadlessService(cluster)
+
+	if svc.Spec.Selector[LabelClusterName] != "test-cache" {
+		t.Errorf("selector = %v, want cluster=test-cache", svc.Spec.Selector)
+	}
+}
+
+func TestBuildClientServiceSelector(t *testing.T) {
+	cluster := newTestCluster()
+	svc := BuildClientService(cluster)
+
+	if svc.Spec.Selector[LabelClusterName] != "test-cache" {
+		t.Errorf("selector = %v, want cluster=test-cache", svc.Spec.Selector)
+	}
+	if svc.Spec.Type != corev1.ServiceTypeClusterIP {
+		t.Errorf("type = %v, want ClusterIP", svc.Spec.Type)
+	}
+}
+
+func TestBuildConfigMapAllFields(t *testing.T) {
+	cluster := newTestCluster()
+	cm := BuildConfigMap(cluster)
+	conf := cm.Data["tendisplus.conf"]
+
+	requiredLines := []string{
+		"bind 0.0.0.0",
+		"loglevel notice",
+		"logdir /data/log",
+		"dumpdir /data/dump",
+		"dir /data/db",
+		"slowlog /data/log/slowlog",
+		"cluster-config-file /data/nodes.conf",
+		"cluster-node-timeout 5000",
+	}
+	for _, line := range requiredLines {
+		if !strings.Contains(conf, line) {
+			t.Errorf("config missing %q", line)
+		}
+	}
+}
+
+func TestBuildConfigMapLabels(t *testing.T) {
+	cluster := newTestCluster()
+	cm := BuildConfigMap(cluster)
+
+	if cm.Labels[LabelClusterName] != "test-cache" {
+		t.Errorf("label %s = %q, want %q", LabelClusterName, cm.Labels[LabelClusterName], "test-cache")
 	}
 }

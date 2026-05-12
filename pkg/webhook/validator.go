@@ -126,7 +126,7 @@ func validateSpec(tc *v1alpha1.TendisCluster, old *v1alpha1.TendisCluster) field
 	// 不可变字段：更新时禁止修改 Port 与 Storage.StorageClassName
 	if old != nil {
 		oldSpec := old.Spec
-		if spec.Port != oldSpec.Port && !(spec.Port == 0 || oldSpec.Port == 0) {
+		if spec.Port != oldSpec.Port && spec.Port != 0 && oldSpec.Port != 0 {
 			// 两者都显式设置且不等 → 禁止
 			errs = append(errs, field.Forbidden(specPath.Child("port"),
 				"port is immutable after creation"))

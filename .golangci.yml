@@ -1,6 +1,6 @@
 version: "2"
 run:
-  go: "1.24"
+  go: "1.25"
   tests: true
   timeout: 5m
 linters:
@@ -40,6 +40,14 @@ linters:
       - builtin$
       - examples$
       - "apis/v1alpha1/zz_generated.*\\.go$"
+    rules:
+      # scheme 注册 / logger 初始化这类 init 是 controller-runtime 惯例
+      - path: "cmd/manager/main\\.go$"
+        linters:
+          - gochecknoinits
+      - path: "_test\\.go$"
+        linters:
+          - gochecknoinits
 formatters:
   enable:
     - gofmt

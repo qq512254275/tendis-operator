@@ -6,19 +6,14 @@
 
 FROM debian:bookworm-slim
 
-COPY tendisplus-2.8.3-rocksdb-v8.5.3.tgz /tmp/
+ADD tendisplus-2.8.3-rocksdb-v8.5.3.tgz /tmp/
 
-RUN tar -xzf /tmp/tendisplus-2.8.3-rocksdb-v8.5.3.tgz -C /tmp && \
-    mkdir -p /usr/local/tendis/bin && \
-    cp /tmp/tendisplus-2.8.3-rocksdb-v8.5.3/bin/tendisplus /usr/local/tendis/bin/ && \
-    cp /tmp/tendisplus-2.8.3-rocksdb-v8.5.3/bin/redis-cli  /usr/local/tendis/bin/ && \
-    chmod +x /usr/local/tendis/bin/* && \
-    rm -rf /tmp/tendisplus-*
-
-RUN mkdir -p /data/db /data/dump /data/log /conf
-
-RUN printf '\
-port 6379\n\
+RUN mkdir -p /usr/local/tendis/bin /data/db /data/dump /data/log /conf \
+    && cp /tmp/tendisplus-2.8.3-rocksdb-v8.5.3/bin/tendisplus /usr/local/tendis/bin/ \
+    && cp /tmp/tendisplus-2.8.3-rocksdb-v8.5.3/bin/redis-cli  /usr/local/tendis/bin/ \
+    && chmod +x /usr/local/tendis/bin/* \
+    && rm -rf /tmp/tendisplus-* \
+    && printf 'port 6379\n\
 bind 0.0.0.0\n\
 daemon off\n\
 loglevel notice\n\
@@ -30,8 +25,7 @@ rocks.blockcachemb 256\n\
 executorThreadNum 4\n\
 cluster-enabled true\n\
 cluster-config-file /data/nodes.conf\n\
-cluster-node-timeout 5000\n\
-' > /conf/tendisplus.conf
+cluster-node-timeout 5000\n' > /conf/tendisplus.conf
 
 ENV PATH="/usr/local/tendis/bin:${PATH}"
 

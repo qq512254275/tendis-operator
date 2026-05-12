@@ -10,6 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 func newTestCluster() *v1alpha1.TendisCluster {
@@ -565,3 +566,321 @@ func TestBuildConfigMapLabels(t *testing.T) {
 		t.Errorf("label %s = %q, want %q", LabelClusterName, cm.Labels[LabelClusterName], "test-cache")
 	}
 }
+
+// ============================================================================
+// Edge case tests
+// ============================================================================
+
+func TestBuildHeadlessServiceTargetPort(t *testing.T) {
+	t.Run("default port", func(t *testing.T) {
+		cluster := newTestCluster()
+		svc := BuildHeadlessService(cluster)
+
+		if svc.Spec.Ports[0].TargetPort.IntValue() != 6379 {
+			t.Errorf("tendis TargetPort = %d, want 6379", svc.Spec.Ports[0].TargetPort.IntValue())
+		}
+		if svc.Spec.Ports[1].TargetPort.IntValue() != 16379 {
+			t.Errorf("bus TargetPort = %d, want 16379", svc.Spec.Ports[1].TargetPort.IntValue())
+		}
+	})
+
+	t.Run("custom port", func(t *testing.T) {
+		cluster := newTestCluster()
+		cluster.Spec.Port = 8000
+		svc := BuildHeadlessService(cluster)
+
+		if svc.Spec.Ports[0].TargetPort.IntValue() != 8000 {
+			t.Errorf("tendis TargetPort = %d, want 8000", svc.Spec.Ports[0].TargetPort.IntValue())
+		}
+		if svc.Spec.Ports[1].TargetPort.IntValue() != 18000 {
+			t.Errorf("bus TargetPort = %d, want 18000", svc.Spec.Ports[1].TargetPort.IntValue())
+		}
+	})
+}
+
+func TestBuildClientServiceTargetPort(t *testing.T) {
+	cluster := newTestCluster()
+	svc := BuildClientService(cluster)
+
+	if svc.Spec.Ports[0].TargetPort.IntValue() != 6379 {
+		t.Errorf("TargetPort = %d, want 6379", svc.Spec.Ports[0].TargetPort.IntValue())
+	}
+}
+
+func TestBuildConfigMapCustomConfigOverrideBuiltin(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.CustomConfig = map[string]string{
+		"port": "9999",
+	}
+	cm := BuildConfigMap(cluster)
+	conf := cm.Data["tendisplus.conf"]
+
+	// Both the builtin "port 6379" and custom "port 9999" should appear
+	if !strings.Contains(conf, "port 6379") {
+		t.Error("missing builtin 'port 6379'")
+	}
+	if !strings.Contains(conf, "port 9999") {
+		t.Error("missing custom 'port 9999'")
+	}
+}
+
+func TestBuildShardStatefulSetLabelsNotPropagatedFromCluster(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Labels = map[string]string{
+		"app":         "my-app",
+		"environment": "staging",
+	}
+	sts := BuildShardStatefulSet(cluster, 0)
+
+	// Only translator-generated labels should be present
+	if _, ok := sts.Labels["app"]; ok {
+		t.Error("cluster label 'app' should NOT propagate to StatefulSet")
+	}
+	if _, ok := sts.Labels["environment"]; ok {
+		t.Error("cluster label 'environment' should NOT propagate to StatefulSet")
+	}
+	if sts.Labels[LabelClusterName] != "test-cache" {
+		t.Errorf("missing expected label %s", LabelClusterName)
+	}
+}
+
+func TestBuildConfigMapDefaultPortFallback(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.Port = 0
+	cm := BuildConfigMap(cluster)
+	conf := cm.Data["tendisplus.conf"]
+
+	if !strings.Contains(conf, "port 6379") {
+		t.Error("config should contain 'port 6379' when Port=0")
+	}
+}
+
+func TestBuildClientServiceDefaultPort(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.Port = 0
+	svc := BuildClientService(cluster)
+
+	if svc.Spec.Ports[0].Port != 6379 {
+		t.Errorf("port = %d, want 6379", svc.Spec.Ports[0].Port)
+	}
+	if svc.Spec.Ports[0].TargetPort.IntValue() != 6379 {
+		t.Errorf("targetPort = %d, want 6379", svc.Spec.Ports[0].TargetPort.IntValue())
+	}
+}
+
+// ============================================================================
+// 新增字段测试（Phase P0/P1）
+// ============================================================================
+
+func TestBuildShardStatefulSetScheduling(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.NodeSelector = map[string]string{"disktype": "ssd"}
+	cluster.Spec.Tolerations = []corev1.Toleration{{Key: "foo", Operator: corev1.TolerationOpExists}}
+	cluster.Spec.Affinity = &corev1.Affinity{
+		NodeAffinity: &corev1.NodeAffinity{
+			RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
+				NodeSelectorTerms: []corev1.NodeSelectorTerm{
+					{MatchExpressions: []corev1.NodeSelectorRequirement{
+						{Key: "x", Operator: corev1.NodeSelectorOpExists},
+					}},
+				},
+			},
+		},
+	}
+	cluster.Spec.TopologySpreadConstraints = []corev1.TopologySpreadConstraint{
+		{MaxSkew: 1, TopologyKey: "kubernetes.io/hostname", WhenUnsatisfiable: corev1.DoNotSchedule},
+	}
+	cluster.Spec.ServiceAccountName = "tendis-sa"
+
+	sts := BuildShardStatefulSet(cluster, 0)
+	ps := sts.Spec.Template.Spec
+
+	if ps.NodeSelector["disktype"] != "ssd" {
+		t.Errorf("NodeSelector lost: %v", ps.NodeSelector)
+	}
+	if len(ps.Tolerations) != 1 || ps.Tolerations[0].Key != "foo" {
+		t.Errorf("Tolerations lost: %v", ps.Tolerations)
+	}
+	if ps.Affinity == nil || ps.Affinity.NodeAffinity == nil {
+		t.Error("Affinity lost")
+	}
+	if len(ps.TopologySpreadConstraints) != 1 {
+		t.Errorf("TSC lost: %v", ps.TopologySpreadConstraints)
+	}
+	if ps.ServiceAccountName != "tendis-sa" {
+		t.Errorf("ServiceAccountName = %q", ps.ServiceAccountName)
+	}
+}
+
+func TestBuildShardStatefulSetSecurityContext(t *testing.T) {
+	cluster := newTestCluster()
+	runAsNonRoot := true
+	fsGroup := int64(2000)
+	runAsUser := int64(1000)
+	cluster.Spec.PodSecurityContext = &corev1.PodSecurityContext{
+		RunAsNonRoot: &runAsNonRoot,
+		FSGroup:      &fsGroup,
+	}
+	cluster.Spec.SecurityContext = &corev1.SecurityContext{
+		RunAsUser: &runAsUser,
+	}
+
+	sts := BuildShardStatefulSet(cluster, 0)
+	if sts.Spec.Template.Spec.SecurityContext == nil ||
+		sts.Spec.Template.Spec.SecurityContext.FSGroup == nil ||
+		*sts.Spec.Template.Spec.SecurityContext.FSGroup != 2000 {
+		t.Error("PodSecurityContext.FSGroup lost")
+	}
+	c := sts.Spec.Template.Spec.Containers[0]
+	if c.SecurityContext == nil || c.SecurityContext.RunAsUser == nil || *c.SecurityContext.RunAsUser != 1000 {
+		t.Error("container SecurityContext.RunAsUser lost")
+	}
+}
+
+func TestBuildShardStatefulSetAdditionalLabelsAnnotations(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.AdditionalLabels = map[string]string{"team": "infra"}
+	cluster.Spec.AdditionalAnnotations = map[string]string{"owner": "sre"}
+
+	sts := BuildShardStatefulSet(cluster, 0)
+	if sts.Labels["team"] != "infra" {
+		t.Errorf("additional label not merged: %v", sts.Labels)
+	}
+	if sts.Annotations["owner"] != "sre" {
+		t.Errorf("additional annotation not merged: %v", sts.Annotations)
+	}
+	if sts.Spec.Template.Labels["team"] != "infra" {
+		t.Error("additional label not propagated to PodTemplate")
+	}
+	// Selector 必须稳定，不含用户 label
+	if _, ok := sts.Spec.Selector.MatchLabels["team"]; ok {
+		t.Error("selector MUST NOT contain user-provided label")
+	}
+}
+
+func TestClusterSelectorLabelsStable(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.AdditionalLabels = map[string]string{"team": "infra"}
+	sel := ClusterSelectorLabels(cluster)
+	if _, ok := sel["team"]; ok {
+		t.Error("ClusterSelectorLabels must not contain user labels")
+	}
+	if sel[LabelClusterName] != "test-cache" {
+		t.Errorf("cluster label missing: %v", sel)
+	}
+}
+
+func TestBuildConfigMapForbiddenKey(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.CustomConfig = map[string]string{
+		"cluster-enabled": "false", // forbidden
+		"maxclients":      "20000",
+	}
+	cm := BuildConfigMap(cluster)
+	conf := cm.Data["tendisplus.conf"]
+
+	// forbidden 应被丢弃；builtin 的 "cluster-enabled true" 仍在
+	if strings.Contains(conf, "cluster-enabled false") {
+		t.Error("forbidden key should be dropped, but appears in config")
+	}
+	if !strings.Contains(conf, "cluster-enabled true") {
+		t.Error("builtin cluster-enabled true missing")
+	}
+	if !strings.Contains(conf, "maxclients 20000") {
+		t.Error("allowed custom key missing")
+	}
+}
+
+func TestBuildConfigMapCustomConfigStable(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.CustomConfig = map[string]string{
+		"b": "1",
+		"a": "2",
+		"c": "3",
+	}
+	out1 := BuildConfigMap(cluster).Data["tendisplus.conf"]
+	for i := 0; i < 5; i++ {
+		out2 := BuildConfigMap(cluster).Data["tendisplus.conf"]
+		if out1 != out2 {
+			t.Fatalf("ConfigMap output not deterministic across runs")
+		}
+	}
+}
+
+func TestPVCNameScheme(t *testing.T) {
+	cluster := newTestCluster()
+	name := PVCName(cluster, 2, 1)
+	want := "tendis-data-test-cache-shard-2-1"
+	if name != want {
+		t.Errorf("PVCName = %q, want %q", name, want)
+	}
+}
+
+func TestBuildShardPodDisruptionBudgetDefault(t *testing.T) {
+	cluster := newTestCluster()
+	pdb := BuildShardPodDisruptionBudget(cluster, 0)
+
+	if pdb.Name != "test-cache-shard-0" {
+		t.Errorf("pdb name = %q", pdb.Name)
+	}
+	if pdb.Spec.Selector.MatchLabels[LabelShardIndex] != "0" {
+		t.Errorf("selector = %v", pdb.Spec.Selector.MatchLabels)
+	}
+	if pdb.Spec.MaxUnavailable == nil || pdb.Spec.MaxUnavailable.IntValue() != 1 {
+		t.Errorf("MaxUnavailable default = %v, want 1", pdb.Spec.MaxUnavailable)
+	}
+	if pdb.Spec.MinAvailable != nil {
+		t.Error("MinAvailable should be nil when using default")
+	}
+}
+
+func TestBuildShardPodDisruptionBudgetMinAvailable(t *testing.T) {
+	cluster := newTestCluster()
+	v := intstr.FromInt(2)
+	cluster.Spec.PodDisruptionBudget = &v1alpha1.PodDisruptionBudgetSpec{
+		MinAvailable: &v,
+	}
+	pdb := BuildShardPodDisruptionBudget(cluster, 0)
+	if pdb.Spec.MinAvailable == nil || pdb.Spec.MinAvailable.IntValue() != 2 {
+		t.Errorf("MinAvailable = %v, want 2", pdb.Spec.MinAvailable)
+	}
+	if pdb.Spec.MaxUnavailable != nil {
+		t.Error("MaxUnavailable should be nil when MinAvailable is set")
+	}
+}
+
+func TestStorageKeepAfterDelete(t *testing.T) {
+	cluster := newTestCluster()
+	cluster.Spec.Storage = &v1alpha1.TendisStorage{
+		Size:            resource.MustParse("1Gi"),
+		KeepAfterDelete: true,
+	}
+	// 字段是纯数据，主要验证 DeepCopy 不丢
+	cp := cluster.Spec.Storage.DeepCopy()
+	if !cp.KeepAfterDelete {
+		t.Error("KeepAfterDelete lost on DeepCopy")
+	}
+}
+
+func TestStatefulSetPodTemplateSecurityContextNil(t *testing.T) {
+	cluster := newTestCluster()
+	sts := BuildShardStatefulSet(cluster, 0)
+	// 默认情况下 PodSecurityContext 应为 nil
+	if sts.Spec.Template.Spec.SecurityContext != nil {
+		t.Error("PodSecurityContext should be nil when not configured")
+	}
+	if sts.Spec.Template.Spec.Containers[0].SecurityContext != nil {
+		t.Error("container SecurityContext should be nil when not configured")
+	}
+}
+
+func TestShardStatefulSetManagedByLabel(t *testing.T) {
+	cluster := newTestCluster()
+	sts := BuildShardStatefulSet(cluster, 0)
+	if sts.Labels[LabelManagedBy] != ManagedByValue {
+		t.Errorf("%s = %q, want %q", LabelManagedBy, sts.Labels[LabelManagedBy], ManagedByValue)
+	}
+}
+
+// appsv1 is imported elsewhere; silence unused in this block
+var _ = appsv1.StatefulSet{}

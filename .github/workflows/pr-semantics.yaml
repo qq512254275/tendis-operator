@@ -1,0 +1,60 @@
+# Enforce Conventional Commits on PR titles so release notes can be generated.
+# Allowed types:
+#   feat     new feature
+#   fix      bug fix
+#   build    build-system or dependency change
+#   chore    maintenance with no production code change
+#   ci       CI configuration change
+#   docs     documentation only
+#   perf     performance improvement
+#   refactor refactor with no behavior change
+#   revert   revert a previous commit
+#   style    formatting only
+#   test     test-only change
+name: Semantic PR Validation
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate PR title
+        uses: amannn/action-semantic-pull-request@0723387faaf9b38adef4775cd42cfd5155ed6017
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            build
+            chore
+            ci
+            docs
+            perf
+            refactor
+            revert
+            style
+            test
+          scopes: |
+            api
+            controller
+            translator
+            webhook
+            redisclient
+            deps
+            ci
+            deploy
+            docs
+            test
+          requireScope: false
+          validateSingleCommit: true
+          validateSingleCommitMatchesPrTitle: true
+          ignoreLabels: |
+            bot
+            ignore-semantic-pull-request

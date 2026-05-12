@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/rest"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -41,10 +42,15 @@ func TestMain(m *testing.M) {
 		kubeconfig = home + "/.kube/config"
 	}
 
-	cfg, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	// Try in-cluster config first (for running as a Job inside the cluster),
+	// fall back to kubeconfig file.
+	cfg, err := rest.InClusterConfig()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to load kubeconfig: %v\n", err)
-		os.Exit(1)
+		cfg, err = clientcmd.BuildConfigFromFlags("", kubeconfig)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "failed to load kubeconfig: %v\n", err)
+			os.Exit(1)
+		}
 	}
 
 	scheme := runtime.NewScheme()

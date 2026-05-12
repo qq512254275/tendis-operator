@@ -170,6 +170,10 @@ spec:
               storage:
                 description: 持久化存储配置
                 properties:
+                  keepAfterDelete:
+                    default: false
+                    description: KeepAfterDelete 为 true 时，集群被删除后保留 PVC
+                    type: boolean
                   size:
                     anyOf:
                     - type: integer
@@ -183,6 +187,57 @@ spec:
                 required:
                 - size
                 type: object
+              nodeSelector:
+                additionalProperties:
+                  type: string
+                type: object
+              tolerations:
+                items:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                type: array
+              affinity:
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              topologySpreadConstraints:
+                items:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                type: array
+              podSecurityContext:
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              securityContext:
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              serviceAccountName:
+                type: string
+              additionalLabels:
+                additionalProperties:
+                  type: string
+                type: object
+              additionalAnnotations:
+                additionalProperties:
+                  type: string
+                type: object
+              podDisruptionBudget:
+                properties:
+                  minAvailable:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    x-kubernetes-int-or-string: true
+                  maxUnavailable:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    x-kubernetes-int-or-string: true
+                type: object
+              maxConcurrentReconciles:
+                format: int32
+                maximum: 32
+                minimum: 1
+                type: integer
             required:
             - image
             - replicaCount
@@ -240,6 +295,35 @@ spec:
                   - index
                   type: object
                 type: array
+              conditions:
+                description: Kubernetes 标准 Conditions
+                items:
+                  properties:
+                    lastTransitionTime:
+                      format: date-time
+                      type: string
+                    message:
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      type: integer
+                    reason:
+                      type: string
+                    status:
+                      type: string
+                    type:
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
             type: object
         required:
         - spec

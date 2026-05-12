@@ -1,0 +1,10 @@
+# Reduce Docker build context: only source files and module manifests
+*
+!go.mod
+!go.sum
+!**/*.go
+!Makefile
+!docker/
+# Drop tests and docs from the image build
+**/*_test.go
+**/testdata/

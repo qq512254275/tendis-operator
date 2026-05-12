@@ -1,0 +1,19 @@
+extends: default
+
+rules:
+  line-length:
+    max: 300
+    level: warning
+    allow-non-breakable-words: true
+    allow-non-breakable-inline-mappings: true
+  comments-indentation: disable
+  indentation:
+    spaces: 2
+    indent-sequences: consistent
+  truthy:
+    check-keys: false
+  document-start: disable
+
+ignore:
+  - deploy/crds/
+  - .github/

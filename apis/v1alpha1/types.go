@@ -2,8 +2,9 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 // ============================================================================
@@ -21,6 +22,16 @@ const (
 	ClusterPhaseScaling      TendisClusterPhase = "Scaling"
 	ClusterPhaseFailed       TendisClusterPhase = "Failed"
 )
+
+// Status condition types.
+const (
+	ConditionReady       = "Ready"
+	ConditionProgressing = "Progressing"
+	ConditionDegraded    = "Degraded"
+)
+
+// TendisClusterFinalizer 用于在 CR 被删除前执行自定义清理。
+const TendisClusterFinalizer = "tendis.io/finalizer"
 
 // TendisCluster 代表一个 Tendis 缓存集群
 //
@@ -83,6 +94,42 @@ type TendisClusterSpec struct {
 	// 密码（引用 Secret）
 	// +optional
 	PasswordSecret *PasswordSecretRef `json:"passwordSecret,omitempty"`
+
+	// Pod 调度与运行时配置
+	// +optional
+	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
+	// +optional
+	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
+	// +optional
+	Affinity *corev1.Affinity `json:"affinity,omitempty"`
+	// +optional
+	TopologySpreadConstraints []corev1.TopologySpreadConstraint `json:"topologySpreadConstraints,omitempty"`
+
+	// 安全上下文
+	// +optional
+	PodSecurityContext *corev1.PodSecurityContext `json:"podSecurityContext,omitempty"`
+	// +optional
+	SecurityContext *corev1.SecurityContext `json:"securityContext,omitempty"`
+
+	// 自定义 ServiceAccount
+	// +optional
+	ServiceAccountName string `json:"serviceAccountName,omitempty"`
+
+	// 额外附加到受管资源上的 labels 与 annotations
+	// +optional
+	AdditionalLabels map[string]string `json:"additionalLabels,omitempty"`
+	// +optional
+	AdditionalAnnotations map[string]string `json:"additionalAnnotations,omitempty"`
+
+	// PodDisruptionBudget 配置
+	// +optional
+	PodDisruptionBudget *PodDisruptionBudgetSpec `json:"podDisruptionBudget,omitempty"`
+
+	// Controller 的最大并发 reconcile 数
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=32
+	// +optional
+	MaxConcurrentReconciles int32 `json:"maxConcurrentReconciles,omitempty"`
 }
 
 // TendisStorage 持久化存储配置
@@ -93,6 +140,11 @@ type TendisStorage struct {
 
 	// 存储大小
 	Size resource.Quantity `json:"size"`
+
+	// KeepAfterDelete 为 true 时，集群被删除后保留 PVC（默认 false 会清理）
+	// +kubebuilder:default:=false
+	// +optional
+	KeepAfterDelete bool `json:"keepAfterDelete,omitempty"`
 }
 
 // PasswordSecretRef 密码 Secret 引用
@@ -102,6 +154,15 @@ type PasswordSecretRef struct {
 	// Secret 中密码字段的 key
 	// +kubebuilder:default:="password"
 	Key string `json:"key,omitempty"`
+}
+
+// PodDisruptionBudgetSpec 描述单分片 PDB 的期望值。MinAvailable 与 MaxUnavailable 互斥；
+// 都不设置时，控制器用 MaxUnavailable=1 作为默认，保证同分片副本不会被同时驱逐。
+type PodDisruptionBudgetSpec struct {
+	// +optional
+	MinAvailable *intstr.IntOrString `json:"minAvailable,omitempty"`
+	// +optional
+	MaxUnavailable *intstr.IntOrString `json:"maxUnavailable,omitempty"`
 }
 
 // TendisClusterStatus 集群状态
@@ -133,6 +194,14 @@ type TendisClusterStatus struct {
 	// 集群初始化完成时间
 	// +optional
 	ClusterInitializedTime *metav1.Time `json:"clusterInitializedTime,omitempty"`
+
+	// Kubernetes 标准 Conditions（Ready/Progressing/Degraded）
+	// +optional
+	// +patchMergeKey=type
+	// +patchStrategy=merge
+	// +listType=map
+	// +listMapKey=type
+	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type"`
 
 	// 状态详细信息
 	// +optional

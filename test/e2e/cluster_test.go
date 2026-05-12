@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -450,22 +449,4 @@ func deletePod(t *testing.T, podName string) error {
 		},
 	}
 	return e2eClient.Delete(e2eCtx, pod)
-}
-
-// waitForStatefulSetReady waits until a StatefulSet has all replicas ready
-func waitForStatefulSetReady(t *testing.T, name string, timeout time.Duration) {
-	t.Helper()
-	err := wait.PollUntilContextTimeout(e2eCtx, 2*time.Second, timeout, true, func(ctx context.Context) (bool, error) {
-		var sts appsv1.StatefulSet
-		if err := e2eClient.Get(ctx, types.NamespacedName{Namespace: e2eNamespace, Name: name}, &sts); err != nil {
-			return false, nil
-		}
-		if sts.Spec.Replicas == nil {
-			return false, nil
-		}
-		return sts.Status.ReadyReplicas == *sts.Spec.Replicas, nil
-	})
-	if err != nil {
-		t.Fatalf("StatefulSet %s not ready: %v", name, err)
-	}
 }

@@ -488,7 +488,7 @@ func (r *TendisClusterReconciler) reconcileStatus(ctx context.Context, cluster *
 		shards = append(shards, ss)
 	}
 
-	phase := cluster.Status.Phase
+	var phase v1alpha1.TendisClusterPhase
 	switch {
 	case totalNodes == 0:
 		phase = v1alpha1.ClusterPhasePending

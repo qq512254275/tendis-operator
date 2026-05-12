@@ -118,24 +118,3 @@ func waitForPhase(t *testing.T, name string, timeout time.Duration, phases ...v1
 		t.Fatalf("cluster %s did not reach phase %v within %v: %v", name, phases, timeout, err)
 	}
 }
-
-// getPodIPs returns pod IPs for pods matching the given label selector
-func getPodIPs(t *testing.T, labelKey, labelValue string) []string {
-	t.Helper()
-	var podList corev1.PodList
-	err := e2eClient.List(e2eCtx, &podList,
-		client.InNamespace(e2eNamespace),
-		client.MatchingLabels{labelKey: labelValue},
-	)
-	if err != nil {
-		t.Fatalf("failed to list pods: %v", err)
-	}
-
-	var ips []string
-	for _, pod := range podList.Items {
-		if pod.Status.PodIP != "" {
-			ips = append(ips, pod.Status.PodIP)
-		}
-	}
-	return ips
-}
